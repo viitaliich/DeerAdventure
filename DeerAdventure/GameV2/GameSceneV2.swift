@@ -6,10 +6,11 @@ final class GameSceneV2: SKScene {
     private static let topScoreDefaultsKey = "GenesisTopScoreV2"
 
     enum Biome: CaseIterable {
-        case forest, snow, ocean
+        case lake, forest, snow, ocean
 
         var title: String {
             switch self {
+            case .lake:   return "Lake"
             case .forest: return "Forest"
             case .snow:   return "Snow"
             case .ocean:  return "Ocean"
@@ -18,6 +19,7 @@ final class GameSceneV2: SKScene {
 
         var levelFileName: String {
             switch self {
+            case .lake:   return "LakeLevel"
             case .forest: return "ForestLevel"
             case .snow:   return "SnowLevel"
             case .ocean:  return "OceanLevel"
@@ -32,6 +34,8 @@ final class GameSceneV2: SKScene {
     private let worldNode    = SKNode()
     private let cameraNode   = SKCameraNode()
     private var levelNode: SKNode?
+    // Playable area from the level's "worldBounds" node; nil for levels without one.
+    private var worldBounds: CGRect?
 
     // MARK: - Entities
 
@@ -42,7 +46,7 @@ final class GameSceneV2: SKScene {
     // MARK: - State
 
     private var state: State = .menu
-    private var selectedBiome: Biome = .forest
+    private var selectedBiome: Biome = .lake
 
     private var population: Int = 2
     private var breedingBirthMultiplier: Int = 1
@@ -74,7 +78,7 @@ final class GameSceneV2: SKScene {
         camera = cameraNode
         cameraNode.setScale(0.6)    // zoom
 
-        startGame(with: .forest)
+        startGame(with: .lake)
     }
 
     // MARK: - Game lifecycle
@@ -127,6 +131,22 @@ final class GameSceneV2: SKScene {
         }
         worldNode.addChild(container)
         levelNode = container
+        setupWorldBounds()
+    }
+
+    private func setupWorldBounds() {
+        guard let levelNode, let boundsNode = levelNode.childNode(withName: "worldBounds") else {
+            worldBounds = nil
+            return
+        }
+        let rect = boundsNode.frame
+        worldBounds = rect
+
+        let edge = SKNode()
+        edge.name = "worldEdge"
+        edge.physicsBody = SKPhysicsBody(edgeLoopFrom: rect)
+        edge.physicsBody?.categoryBitMask = PhysicsCategory.world
+        levelNode.addChild(edge)
     }
 
     private func spawnInitialEntities() {
@@ -143,7 +163,7 @@ final class GameSceneV2: SKScene {
         worldNode.addChild(f)
         females.append(f)
 
-        cameraNode.position = spawnPos
+        cameraNode.position = clampedPosition(spawnPos)
     }
 
     private func spawnPoint(named name: String) -> CGPoint? {
@@ -202,9 +222,18 @@ final class GameSceneV2: SKScene {
         cameraNode.position = clampedPosition(player.position)
     }
 
+    // Keeps the camera inside the level so the view never shows past its edges.
     private func clampedPosition(_ pos: CGPoint) -> CGPoint {
-        // Будет уточнено когда будут известны размеры уровней
-        pos
+        guard let bounds = worldBounds else { return pos }
+        let halfW = size.width * cameraNode.xScale / 2
+        let halfH = size.height * cameraNode.yScale / 2
+        func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+            lo > hi ? (lo + hi) / 2 : min(max(v, lo), hi)
+        }
+        return CGPoint(
+            x: clamp(pos.x, bounds.minX + halfW, bounds.maxX - halfW),
+            y: clamp(pos.y, bounds.minY + halfH, bounds.maxY - halfH)
+        )
     }
 
     // MARK: - Breeding
@@ -238,11 +267,20 @@ final class GameSceneV2: SKScene {
     }
 
     private func randomSpawnPosition() -> CGPoint {
-        // Placeholder — уточним когда будут реальные размеры уровня
-        CGPoint(
-            x: CGFloat.random(in: 100...1900),
-            y: CGFloat.random(in: 100...1900)
-        )
+        guard let bounds = worldBounds else {
+            // Placeholder — уточним когда будут реальные размеры уровня
+            return CGPoint(
+                x: CGFloat.random(in: 100...1900),
+                y: CGFloat.random(in: 100...1900)
+            )
+        }
+        // Somewhere inside the level that isn't water or a tree trunk.
+        let area = bounds.insetBy(dx: 80, dy: 80)
+        for _ in 0..<30 {
+            let point = CGPoint(x: .random(in: area.minX...area.maxX), y: .random(in: area.minY...area.maxY))
+            if physicsWorld.body(at: point) == nil { return point }
+        }
+        return spawnPoint(named: "femaleSpawn") ?? CGPoint(x: area.midX, y: area.midY)
     }
 
     // MARK: - Game over
