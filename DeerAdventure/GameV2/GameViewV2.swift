@@ -4,6 +4,8 @@ import SwiftData
 
 struct GameViewV2: View {
     @Environment(\.dismiss) private var dismiss
+    // False when the game is the app's root screen, so there is nothing to exit to.
+    @Environment(\.isPresented) private var isPresented
     @Query private var dayEntries: [DayValueEntry]
     @StateObject private var overlay = GenesisOverlayModel()
 
@@ -192,15 +194,17 @@ struct GameViewV2: View {
                             .frame(height: 44)
                             .background(.ultraThinMaterial, in: Capsule())
 
-                            Button("Exit") {
-                                triggerButtonHaptic()
-                                dismiss()
+                            if isPresented {
+                                Button("Exit") {
+                                    triggerButtonHaptic()
+                                    dismiss()
+                                }
+                                .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.red)
+                                .padding(.horizontal, 14)
+                                .frame(height: 44)
+                                .background(.ultraThinMaterial, in: Capsule())
                             }
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 14)
-                            .frame(height: 44)
-                            .background(.ultraThinMaterial, in: Capsule())
                         }
                         .scaleEffect(pauseDetailsVisible ? 1.0 : 0.001)
                         .opacity(pauseDetailsVisible ? 1.0 : 0.0)
@@ -266,15 +270,17 @@ struct GameViewV2: View {
                     .frame(height: 44)
                     .background(.ultraThinMaterial, in: Capsule())
 
-                    Button("Exit") {
-                        triggerButtonHaptic()
-                        dismiss()
+                    if isPresented {
+                        Button("Exit") {
+                            triggerButtonHaptic()
+                            dismiss()
+                        }
+                        .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.red)
+                        .padding(.horizontal, 14)
+                        .frame(height: 44)
+                        .background(.ultraThinMaterial, in: Capsule())
                     }
-                    .font(.system(size: 16, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 14)
-                    .frame(height: 44)
-                    .background(.ultraThinMaterial, in: Capsule())
                 }
             }
             .frame(maxWidth: .infinity)
