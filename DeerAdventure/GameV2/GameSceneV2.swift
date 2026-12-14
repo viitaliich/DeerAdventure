@@ -36,6 +36,7 @@ final class GameSceneV2: SKScene {
     private var levelNode: SKNode?
     // Playable area from the level's "worldBounds" node; nil for levels without one.
     private var worldBounds: CGRect?
+    private var willows: [WillowNode] = []
 
     // MARK: - Entities
 
@@ -110,6 +111,7 @@ final class GameSceneV2: SKScene {
     private func clearWorld() {
         levelNode?.removeFromParent()
         levelNode = nil
+        willows.removeAll()
         females.removeAll()
         mobs.removeAll()
         playerNode = nil
@@ -132,6 +134,15 @@ final class GameSceneV2: SKScene {
         worldNode.addChild(container)
         levelNode = container
         setupWorldBounds()
+        setupDepthSorting()
+    }
+
+    private func setupDepthSorting() {
+        levelNode?.enumerateChildNodes(withName: ".//*") { [unowned self] node, _ in
+            guard let node = node as? DepthSortedNode else { return }
+            node.sortByDepth(in: worldNode)
+            if let willow = node as? WillowNode { willows.append(willow) }
+        }
     }
 
     private func setupWorldBounds() {
@@ -194,6 +205,7 @@ final class GameSceneV2: SKScene {
 
         updatePlayerMovement()
         updateEntityMovement()
+        updateDepth()
         updateCamera()
 
         if stateTick % 60 == 0 {
@@ -214,6 +226,18 @@ final class GameSceneV2: SKScene {
         }
         for mob in mobs {
             mob.updateAI()
+        }
+    }
+
+    // Nearer animals are drawn over farther ones, and in front of or behind the willows, lamps and reeds.
+    private func updateDepth() {
+        let herd: [SKSpriteNode] = females + mobs
+        for animal in herd + [playerNode].compactMap({ $0 }) {
+            animal.zPosition = GroundDepth.zPosition(groundY: animal.position.y - animal.size.height * 0.42)
+        }
+        guard let playerNode else { return }
+        for willow in willows {
+            willow.updateTransparency(around: playerNode, in: worldNode)
         }
     }
 
