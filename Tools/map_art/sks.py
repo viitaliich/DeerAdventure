@@ -233,3 +233,132 @@ class Writer:
         archive = {"$version": 100000, "$archiver": "NSKeyedArchiver", "$top": top, "$objects": self.objs}
         with open(path, "wb") as f:
             plistlib.dump(archive, f, fmt=plistlib.FMT_BINARY)
+
+
+class LevelPatch:
+    """Adds nodes to a scene saved by Xcode and keeps everything already in it.
+
+    New nodes are cloned from a plain node and a textured sprite of the same
+    scene, like Writer does, and appended to the archive: no existing object
+    moves, so hand edits made in the Scene Editor stay as they are.
+    """
+
+    def __init__(self, path):
+        self.path = path
+        self.archive = plistlib.load(open(path, "rb"))
+        self.objs = self.archive["$objects"]
+        self.root = self.archive["$top"]["root"]
+        self.node_tpl = self.sprite_tpl = None
+        for uid in self._walk(self.root):
+            o = self.objs[uid.data]
+            cls = self._class(o)
+            if cls == "SKNode" and self.node_tpl is None:
+                self.node_tpl = uid
+            elif cls == "SKSpriteNode" and self.sprite_tpl is None and isinstance(self._r(o.get("_texture")), dict) \
+                    and isinstance(self._r(o.get("_info")), dict):
+                self.sprite_tpl = uid
+        assert self.node_tpl and self.sprite_tpl, "template nodes missing"
+
+    # MARK: reading
+
+    def _r(self, v):
+        return self.objs[v.data] if isinstance(v, UID) else v
+
+    def _class(self, o):
+        return self._r(o["$class"])["$classname"]
+
+    def _kids(self, uid):
+        arr = self._r(self.objs[uid.data].get("_children"))
+        return list(arr["NS.objects"]) if isinstance(arr, dict) else []
+
+    def _walk(self, uid):
+        for k in self._kids(uid):
+            yield k
+            yield from self._walk(k)
+
+    def name(self, uid):
+        return self._r(self.objs[uid.data].get("_name"))
+
+    def child(self, parent, name):
+        """The first direct child of `parent` (root if None) called `name`."""
+        for k in self._kids(parent or self.root):
+            if self.name(k) == name:
+                return k
+        return None
+
+    # MARK: writing
+
+    def _add(self, o):
+        self.objs.append(o)
+        return UID(len(self.objs) - 1)
+
+    def _clone(self, uid, memo):
+        if not isinstance(uid, UID) or uid.data == 0:
+            return uid
+        o = self.objs[uid.data]
+        if not isinstance(o, dict) or "$classname" in o:     # strings, numbers and classes can be shared
+            return uid
+        if uid.data in memo:
+            return memo[uid.data]
+        new = {}
+        ref = self._add(new)
+        memo[uid.data] = ref
+        for k, v in o.items():
+            if k == "_children":
+                new[k] = v                                   # replaced right after
+            elif isinstance(v, list):
+                new[k] = [self._clone(x, memo) for x in v]
+            else:
+                new[k] = self._clone(v, memo)
+        return ref
+
+    def _set(self, value_uid, key, text):
+        self.objs[value_uid.data][key] = self._add(text)
+
+    def _common(self, ref, n, kids):
+        o = self.objs[ref.data]
+        o["_name"] = self._add(n.name)
+        self._set(o["_position"], "NS.pointval", _pt(*n.pos))
+        o["_zPosition"] = self._add(float(n.z))
+        o["_zRotation"] = self._add(float(getattr(n, "rot", 0.0)))
+        sx, sy = getattr(n, "scale", (1.0, 1.0))
+        o["_xScale"], o["_yScale"] = self._add(float(sx)), self._add(float(sy))
+        tpl_kids = self._r(self.objs[self.node_tpl.data]["_children"])
+        o["_children"] = self._add({"$class": tpl_kids["$class"], "NS.objects": kids})
+
+    def _emit(self, n):
+        if isinstance(n, Group):
+            ref = self._clone(self.node_tpl, {})
+            self._common(ref, n, [self._emit(c) for c in n.children])
+            return ref
+        if isinstance(n, Sprite):
+            ref = self._clone(self.sprite_tpl, {})
+            self._common(ref, n, [])
+            o = self.objs[ref.data]
+            w, h = n.size
+            self._set(o["_bounds"], "NS.rectval", "{%s, {%s, %s}}" % (_pt(-w / 2, -h / 2), _num(w), _num(h)))
+            o["_hidden"] = self._add(bool(n.hidden))
+            tex = self.objs[o["_texture"].data]
+            tex["_imgName"] = self._add(n.texture)
+            self._set(tex["_size"], "NS.sizeval", _pt(*n.tex_px))
+            self._set(tex["_pixelSize"], "NS.sizeval", _pt(*n.tex_px))
+            info = self.objs[o["_info"].data]
+            entries = [(self._r(k), v) for k, v in zip(info["NS.keys"], info["NS.objects"])
+                       if self._r(k) != "_PB_previewSKNodeCustomClassName"]
+            if n.custom_class:
+                entries.insert(0, ("_PB_previewSKNodeCustomClassName", self._add(n.custom_class)))
+            info["NS.keys"] = [self._add(k) for k, _ in entries]
+            info["NS.objects"] = [v for _, v in entries]
+            return ref
+        raise TypeError(n)
+
+    def add(self, parent, node):
+        """Append `node` (a Group or Sprite) to the children of `parent` (root if None)."""
+        ref = self._emit(node)
+        arr = self._r(self.objs[(parent or self.root).data]["_children"])
+        arr["NS.objects"].append(ref)
+        return ref
+
+    def save(self):
+        with open(self.path, "wb") as f:
+            plistlib.dump(self.archive, f, fmt=plistlib.FMT_BINARY)
