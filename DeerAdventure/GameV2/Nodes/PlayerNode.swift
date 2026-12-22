@@ -72,6 +72,12 @@ final class PlayerNode: SKSpriteNode {
         setMotion(.walk, direction: updatedDirection(for: input))
     }
 
+    // Stands still, turned toward `point` (in the parent's coordinates).
+    func stop(facing point: CGPoint) {
+        physicsBody?.velocity = .zero
+        setMotion(.idle, direction: updatedDirection(for: CGVector(dx: point.x - position.x, dy: point.y - position.y)))
+    }
+
     private func updatedDirection(for input: CGVector) -> Direction {
         let dx = abs(input.dx), dy = abs(input.dy)
         let side = direction == .side ? dy <= dx * Self.directionHysteresis
