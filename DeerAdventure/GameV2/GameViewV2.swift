@@ -25,6 +25,9 @@ struct GameViewV2: View {
     private let joystickRadius: CGFloat = 54
     private let joystickScreenOffset = CGSize(width: 70, height: -22)
 
+    // The pause button and the joystick hide during a pause and while a cutscene plays.
+    private var controlsHidden: Bool { overlay.isPaused || overlay.isInCutscene }
+
     private func triggerButtonHaptic() {
         let generator = UIImpactFeedbackGenerator(style: .light)
         generator.prepare()
@@ -69,6 +72,10 @@ struct GameViewV2: View {
                 isResumingFromPause = false
             }
         }
+        .onChange(of: overlay.isInCutscene) { _, _ in
+            // The joystick hides mid-drag if the button is pressed with another finger: re-centre it.
+            joystickOffset = .zero
+        }
         .onChange(of: dayEntries) { _, _ in
             applyTodayBreedingMultiplier()
         }
@@ -106,8 +113,8 @@ struct GameViewV2: View {
                                     .foregroundStyle(.black)
                                     .frame(width: 44, height: 44)
                                     .background(.ultraThinMaterial, in: Circle())
-                                    .scaleEffect(overlay.isPaused ? 0.001 : 1.0)
-                                    .animation(.easeInOut(duration: 0.34), value: overlay.isPaused)
+                                    .scaleEffect(controlsHidden ? 0.001 : 1.0)
+                                    .animation(.easeInOut(duration: 0.34), value: controlsHidden)
                             } else {
                                 Label("Back", systemImage: "chevron.left")
                                     .font(.system(size: 16, weight: .semibold, design: .rounded))
@@ -118,6 +125,7 @@ struct GameViewV2: View {
                         }
                     }
                     .buttonStyle(.plain)
+                    .allowsHitTesting(!overlay.isInCutscene)
                     .padding(.top, overlay.isPlaying ? 12 : 0)
 
                     Spacer()
@@ -221,6 +229,8 @@ struct GameViewV2: View {
                 .padding(.top, overlay.isPaused ? 0 : 12)
             }
             .ignoresSafeArea(edges: .bottom)
+            .opacity(overlay.isInCutscene ? 0 : 1)
+            .animation(.easeInOut(duration: 0.34), value: overlay.isInCutscene)
         }
     }
 
@@ -230,10 +240,10 @@ struct GameViewV2: View {
             .overlay(alignment: .bottom) {
                 if overlay.isPlaying && !overlay.isGameOver {
                     joystick
-                        .scaleEffect(overlay.isPaused ? 0.001 : 1.0)
-                        .opacity(overlay.isPaused ? 0.0 : 1.0)
-                        .allowsHitTesting(!overlay.isPaused)
-                        .animation(.easeInOut(duration: 0.34), value: overlay.isPaused)
+                        .scaleEffect(controlsHidden ? 0.001 : 1.0)
+                        .opacity(controlsHidden ? 0.0 : 1.0)
+                        .allowsHitTesting(!controlsHidden)
+                        .animation(.easeInOut(duration: 0.34), value: controlsHidden)
                         .offset(joystickScreenOffset)
                 }
             }
@@ -312,6 +322,13 @@ struct GameViewV2: View {
         }
         .frame(width: joystickRadius * 2, height: joystickRadius * 2)
         .contentShape(Circle())
+        // The scene puts the cutscene's "Back" button where the joystick is.
+        .onGeometryChange(for: CGPoint.self) { proxy in
+            let frame = proxy.frame(in: .global)
+            return CGPoint(x: frame.midX, y: frame.midY)
+        } action: { center in
+            scene.setBackButtonPosition(center)
+        }
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in

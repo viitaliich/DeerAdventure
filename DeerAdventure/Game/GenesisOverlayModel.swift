@@ -11,4 +11,5 @@ final class GenesisOverlayModel: ObservableObject {
     @Published var isPlaying: Bool = false
     @Published var isGameOver: Bool = false
     @Published var isPaused: Bool = false
+    @Published var isInCutscene: Bool = false
 }

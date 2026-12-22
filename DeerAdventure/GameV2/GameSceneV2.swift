@@ -27,7 +27,13 @@ final class GameSceneV2: SKScene {
         }
     }
 
-    private enum State { case menu, playing, paused, gameOver }
+    private enum State { case menu, playing, paused, gameOver, cutscene }
+
+    private static let zoom: CGFloat = 0.6
+    private static let cutsceneZoom: CGFloat = 0.3
+    private static let cameraMoveDuration: TimeInterval = 1.2
+    // How near the player's feet must come to the couple for the button to show, and how far to hide it again.
+    private static let interactionReach: (show: CGFloat, hide: CGFloat) = (85, 105)
 
     // MARK: - Nodes
 
@@ -37,6 +43,17 @@ final class GameSceneV2: SKScene {
     // Playable area from the level's "worldBounds" node; nil for levels without one.
     private var worldBounds: CGRect?
     private var willows: [WillowNode] = []
+
+    // The couple on the pier: walk up to them and press the button over their heads to watch them up close.
+    private struct Interaction {
+        let spot: CGPoint       // where they sit
+        let top: CGPoint        // over their heads, where the button goes
+        let focus: CGPoint      // what the camera centres on in the cutscene
+    }
+    private var interaction: Interaction?
+    private var interactButton: InteractionPromptNode?     // over the couple, on the map
+    private var backButton: InteractionPromptNode?         // in the cutscene, where the joystick is: on the camera, so fixed on screen
+    private var backButtonViewPosition: CGPoint?           // the joystick's centre in the view, as the overlay reports it
 
     // MARK: - Entities
 
@@ -77,7 +94,7 @@ final class GameSceneV2: SKScene {
         addChild(worldNode)
         addChild(cameraNode)
         camera = cameraNode
-        cameraNode.setScale(0.6)    // zoom
+        cameraNode.setScale(Self.zoom)
 
         startGame(with: .lake)
     }
@@ -101,6 +118,7 @@ final class GameSceneV2: SKScene {
         overlayModel?.isPlaying = true
         overlayModel?.isGameOver = false
         overlayModel?.isPaused = false
+        overlayModel?.isInCutscene = false
         overlayModel?.biomeTitle = biome.title
 
         soundManager.playLoop("theme")
@@ -115,6 +133,14 @@ final class GameSceneV2: SKScene {
         females.removeAll()
         mobs.removeAll()
         playerNode = nil
+        interactButton?.removeFromParent()
+        interactButton = nil
+        backButton?.removeFromParent()
+        backButton = nil
+        interaction = nil
+        cameraNode.removeAllActions()
+        cameraNode.setScale(Self.zoom)
+        physicsWorld.speed = 1
     }
 
     private func loadLevel(_ biome: Biome) {
@@ -135,6 +161,7 @@ final class GameSceneV2: SKScene {
         levelNode = container
         setupWorldBounds()
         setupDepthSorting()
+        setupInteraction()
     }
 
     private func setupDepthSorting() {
@@ -158,6 +185,22 @@ final class GameSceneV2: SKScene {
         edge.physicsBody = SKPhysicsBody(edgeLoopFrom: rect)
         edge.physicsBody?.categoryBitMask = PhysicsCategory.world
         levelNode.addChild(edge)
+    }
+
+    private func setupInteraction() {
+        guard let couple = levelNode?.childNode(withName: ".//Couple"), let parent = couple.parent else { return }
+        let frame = couple.calculateAccumulatedFrame()
+        interaction = Interaction(
+            spot: worldNode.convert(couple.position, from: parent),
+            top: worldNode.convert(CGPoint(x: couple.position.x, y: frame.maxY), from: parent),
+            focus: worldNode.convert(CGPoint(x: couple.position.x, y: frame.midY), from: parent)
+        )
+        let interactButton = InteractionPromptNode()
+        worldNode.addChild(interactButton)
+        self.interactButton = interactButton
+        let backButton = InteractionPromptNode()
+        cameraNode.addChild(backButton)
+        self.backButton = backButton
     }
 
     private func spawnInitialEntities() {
@@ -199,14 +242,18 @@ final class GameSceneV2: SKScene {
         }
     }
 
+    // In a cutscene the world stands still but the game clock keeps running.
     private func fixedUpdate() {
-        guard state == .playing else { return }
+        guard state == .playing || state == .cutscene else { return }
         stateTick += 1
 
-        updatePlayerMovement()
-        updateEntityMovement()
-        updateDepth()
-        updateCamera()
+        if state == .playing {
+            updatePlayerMovement()
+            updateEntityMovement()
+            updateDepth()
+            updateCamera()
+            updateInteraction()
+        }
 
         if stateTick % 60 == 0 {
             timeRemaining -= 1
@@ -246,11 +293,12 @@ final class GameSceneV2: SKScene {
         cameraNode.position = clampedPosition(player.position)
     }
 
-    // Keeps the camera inside the level so the view never shows past its edges.
-    private func clampedPosition(_ pos: CGPoint) -> CGPoint {
+    // Keeps the camera inside the level so the view never shows past its edges (at `zoom`, the current one by default).
+    private func clampedPosition(_ pos: CGPoint, zoom: CGFloat? = nil) -> CGPoint {
         guard let bounds = worldBounds else { return pos }
-        let halfW = size.width * cameraNode.xScale / 2
-        let halfH = size.height * cameraNode.yScale / 2
+        let zoom = zoom ?? cameraNode.xScale
+        let halfW = size.width * zoom / 2
+        let halfH = size.height * zoom / 2
         func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
             lo > hi ? (lo + hi) / 2 : min(max(v, lo), hi)
         }
@@ -258,6 +306,87 @@ final class GameSceneV2: SKScene {
             x: clamp(pos.x, bounds.minX + halfW, bounds.maxX - halfW),
             y: clamp(pos.y, bounds.minY + halfH, bounds.maxY - halfH)
         )
+    }
+
+    // MARK: - Interaction and cutscene
+
+    private func updateInteraction() {
+        guard let interaction, let interactButton, let player = playerNode else { return }
+        let feet = CGPoint(x: player.position.x, y: player.position.y - player.size.height * 0.42)
+        let distance = hypot(feet.x - interaction.spot.x, feet.y - interaction.spot.y)
+        if !interactButton.isShown && distance < Self.interactionReach.show {
+            interactButton.show("Interact")
+        } else if interactButton.isShown && distance > Self.interactionReach.hide {
+            interactButton.hide()
+        }
+    }
+
+    // `point` is in the view's coordinates, y down.
+    func setBackButtonPosition(_ point: CGPoint) {
+        backButtonViewPosition = point
+    }
+
+    override func didFinishUpdate() {
+        // Over the couple's heads, the same size on screen while the camera zooms.
+        if let interactButton, let interaction {
+            let scale = cameraNode.xScale
+            interactButton.setScale(scale)
+            interactButton.position = CGPoint(x: interaction.top.x, y: interaction.top.y + (InteractionPromptNode.radius + 8) * scale)
+        }
+        // The camera's children are laid out in screen points from the screen's centre, whatever the zoom.
+        if let backButton, let point = backButtonViewPosition {
+            backButton.position = CGPoint(x: point.x - size.width / 2, y: size.height / 2 - point.y)
+        }
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        func pressed(_ button: InteractionPromptNode?) -> Bool {
+            guard let button, let parent = button.parent else { return false }
+            return touches.contains { button.isHit(by: $0.location(in: parent)) }
+        }
+        switch state {
+        case .playing where pressed(interactButton):  startCutscene()
+        case .cutscene where pressed(backButton):     endCutscene()
+        default:                                      return
+        }
+        AppHaptics.playButtonTap()
+    }
+
+    // The camera moves in on the couple. Their animation will play here; for now "Back" returns.
+    private func startCutscene() {
+        guard let interaction, let interactButton, let backButton, let player = playerNode else { return }
+        state = .cutscene
+        inputVector = .zero
+        player.stop(facing: interaction.spot)
+        physicsWorld.speed = 0
+        overlayModel?.isInCutscene = true
+        interactButton.hide()
+        moveCamera(to: interaction.focus, zoom: Self.cutsceneZoom) { [weak self] in
+            // Not if the clock ran out while the camera was on its way.
+            guard self?.state == .cutscene else { return }
+            backButton.show("Back")
+        }
+    }
+
+    private func endCutscene() {
+        guard let backButton, let player = playerNode else { return }
+        backButton.hide()
+        moveCamera(to: player.position, zoom: Self.zoom) { [weak self] in
+            // The clock may have run out while the camera was on its way back.
+            guard let self, state == .cutscene else { return }
+            // "Interact" comes back on the next tick: the player is still next to the couple.
+            state = .playing
+            physicsWorld.speed = 1
+            overlayModel?.isInCutscene = false
+        }
+    }
+
+    private func moveCamera(to target: CGPoint, zoom: CGFloat, completion: @escaping () -> Void) {
+        let move = SKAction.move(to: clampedPosition(target, zoom: zoom), duration: Self.cameraMoveDuration)
+        let scale = SKAction.scale(to: zoom, duration: Self.cameraMoveDuration)
+        move.timingMode = .easeInEaseOut
+        scale.timingMode = .easeInEaseOut
+        cameraNode.run(.sequence([.group([move, scale]), .run(completion)]), withKey: "cutscene")
     }
 
     // MARK: - Breeding
@@ -313,6 +442,7 @@ final class GameSceneV2: SKScene {
         updateTopScoreIfNeeded()
         state = .gameOver
         inputVector = .zero
+        backButton?.hide()
         overlayModel?.isGameOver = true
         overlayModel?.isPaused = false
         overlayModel?.gameOverText = "GAME OVER\nPopulation: \(population)"
