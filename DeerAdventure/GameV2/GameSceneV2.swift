@@ -49,11 +49,23 @@ final class GameSceneV2: SKScene {
         let spot: CGPoint       // where they sit
         let top: CGPoint        // over their heads, where the button goes
         let focus: CGPoint      // what the camera centres on in the cutscene
+        let heads: [Speaker: CGPoint]   // the tops of their heads, where the speech bubbles' tails point
     }
+
+    // What the couple say in the cutscene, one line after another, each in a bubble over the speaker's head.
+    private enum Speaker { case girl, boy }
+    private static let coupleDialogue: [(speaker: Speaker, text: String)] = [
+        (.girl, "damn"),
+        (.boy, "What?"),
+        (.girl, "What is hlupaye nahuy?"),
+        (.boy, "Lake! Terebovlya Lake!"),
+        (.girl, "Mmmm"),
+    ]
     private var interaction: Interaction?
     private var interactButton: InteractionPromptNode?     // over the couple, on the map
     private var backButton: InteractionPromptNode?         // in the cutscene, where the joystick is: on the camera, so fixed on screen
     private var backButtonViewPosition: CGPoint?           // the joystick's centre in the view, as the overlay reports it
+    private var speechBubble: SpeechBubbleNode?
 
     // MARK: - Entities
 
@@ -138,6 +150,9 @@ final class GameSceneV2: SKScene {
         backButton?.removeFromParent()
         backButton = nil
         interaction = nil
+        removeAction(forKey: "dialogue")
+        speechBubble?.removeFromParent()
+        speechBubble = nil
         cameraNode.removeAllActions()
         cameraNode.setScale(Self.zoom)
         physicsWorld.speed = 1
@@ -190,10 +205,16 @@ final class GameSceneV2: SKScene {
     private func setupInteraction() {
         guard let couple = levelNode?.childNode(withName: ".//Couple"), let parent = couple.parent else { return }
         let frame = couple.calculateAccumulatedFrame()
+        var heads: [Speaker: CGPoint] = [:]
+        for (speaker, name) in [(Speaker.girl, "Girl"), (.boy, "Boy")] {
+            guard let person = couple.childNode(withName: name) else { continue }
+            heads[speaker] = worldNode.convert(CGPoint(x: person.frame.midX, y: person.frame.maxY), from: couple)
+        }
         interaction = Interaction(
             spot: worldNode.convert(couple.position, from: parent),
             top: worldNode.convert(CGPoint(x: couple.position.x, y: frame.maxY), from: parent),
-            focus: worldNode.convert(CGPoint(x: couple.position.x, y: frame.midY), from: parent)
+            focus: worldNode.convert(CGPoint(x: couple.position.x, y: frame.midY), from: parent),
+            heads: heads
         )
         let interactButton = InteractionPromptNode()
         worldNode.addChild(interactButton)
@@ -352,7 +373,7 @@ final class GameSceneV2: SKScene {
         AppHaptics.playButtonTap()
     }
 
-    // The camera moves in on the couple. Their animation will play here; for now "Back" returns.
+    // The camera moves in on the couple and they talk; "Back" returns.
     private func startCutscene() {
         guard let interaction, let interactButton, let backButton, let player = playerNode else { return }
         state = .cutscene
@@ -363,14 +384,16 @@ final class GameSceneV2: SKScene {
         interactButton.hide()
         moveCamera(to: interaction.focus, zoom: Self.cutsceneZoom) { [weak self] in
             // Not if the clock ran out while the camera was on its way.
-            guard self?.state == .cutscene else { return }
+            guard let self, state == .cutscene else { return }
             backButton.show("Back")
+            playDialogue()
         }
     }
 
     private func endCutscene() {
         guard let backButton, let player = playerNode else { return }
         backButton.hide()
+        stopDialogue()
         moveCamera(to: player.position, zoom: Self.zoom) { [weak self] in
             // The clock may have run out while the camera was on its way back.
             guard let self, state == .cutscene else { return }
@@ -387,6 +410,43 @@ final class GameSceneV2: SKScene {
         move.timingMode = .easeInEaseOut
         scale.timingMode = .easeInEaseOut
         cameraNode.run(.sequence([.group([move, scale]), .run(completion)]), withKey: "cutscene")
+    }
+
+    // Each bubble leans away from the other speaker; longer lines stay up longer.
+    private func playDialogue() {
+        guard let heads = interaction?.heads else { return }
+        var steps: [SKAction] = [.wait(forDuration: 0.3)]
+        for line in Self.coupleDialogue {
+            guard let head = heads[line.speaker] else { continue }
+            let otherIsLeft = heads.contains { $0.key != line.speaker && $0.value.x < head.x }
+            let side: SpeechBubbleNode.Side = otherIsLeft ? .right : .left
+            steps.append(.run { [weak self] in self?.say(line.text, at: head, leaning: side) })
+            steps.append(.wait(forDuration: 1.1 + 0.05 * Double(line.text.count)))
+            steps.append(.run { [weak self] in self?.dismissSpeechBubble() })
+            steps.append(.wait(forDuration: 0.25))
+        }
+        run(.sequence(steps), withKey: "dialogue")
+    }
+
+    private func say(_ text: String, at head: CGPoint, leaning side: SpeechBubbleNode.Side) {
+        dismissSpeechBubble()
+        let bubble = SpeechBubbleNode(text: text, leaning: side)
+        let scale = cameraNode.xScale               // the camera stands still while they talk
+        bubble.setScale(scale)
+        bubble.position = CGPoint(x: head.x, y: head.y + 3 * scale)
+        worldNode.addChild(bubble)
+        bubble.show()
+        speechBubble = bubble
+    }
+
+    private func stopDialogue() {
+        removeAction(forKey: "dialogue")
+        dismissSpeechBubble()
+    }
+
+    private func dismissSpeechBubble() {
+        speechBubble?.dismiss()
+        speechBubble = nil
     }
 
     // MARK: - Breeding
@@ -443,6 +503,7 @@ final class GameSceneV2: SKScene {
         state = .gameOver
         inputVector = .zero
         backButton?.hide()
+        stopDialogue()
         overlayModel?.isGameOver = true
         overlayModel?.isPaused = false
         overlayModel?.gameOverText = "GAME OVER\nPopulation: \(population)"
