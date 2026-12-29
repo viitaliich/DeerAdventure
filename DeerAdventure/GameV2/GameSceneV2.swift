@@ -66,6 +66,9 @@ final class GameSceneV2: SKScene {
     private var backButton: InteractionPromptNode?         // in the cutscene, where the joystick is: on the camera, so fixed on screen
     private var backButtonViewPosition: CGPoint?           // the joystick's centre in the view, as the overlay reports it
     private var speechBubble: SpeechBubbleNode?
+    private var ball: BallNode?
+    private var beachSand: OpaqueArea?                     // where the ball rolls freely; off it, it's grass
+    private var water: OpaqueArea?                         // the WaterNodes' opaque part: where their bodies stop the deer
 
     // MARK: - Entities
 
@@ -153,6 +156,10 @@ final class GameSceneV2: SKScene {
         removeAction(forKey: "dialogue")
         speechBubble?.removeFromParent()
         speechBubble = nil
+        ball?.removeFromParent()
+        ball = nil
+        beachSand = nil
+        water = nil
         cameraNode.removeAllActions()
         cameraNode.setScale(Self.zoom)
         physicsWorld.speed = 1
@@ -177,6 +184,7 @@ final class GameSceneV2: SKScene {
         setupWorldBounds()
         setupDepthSorting()
         setupInteraction()
+        setupBeach()
     }
 
     private func setupDepthSorting() {
@@ -271,6 +279,7 @@ final class GameSceneV2: SKScene {
         if state == .playing {
             updatePlayerMovement()
             updateEntityMovement()
+            updateBall()
             updateDepth()
             updateCamera()
             updateInteraction()
@@ -302,6 +311,9 @@ final class GameSceneV2: SKScene {
         let herd: [SKSpriteNode] = females + mobs
         for animal in herd + [playerNode].compactMap({ $0 }) {
             animal.zPosition = GroundDepth.zPosition(groundY: animal.position.y - animal.size.height * 0.42)
+        }
+        if let ball {
+            ball.zPosition = GroundDepth.zPosition(groundY: ball.groundPoint.y)
         }
         guard let playerNode else { return }
         for willow in willows {
@@ -449,6 +461,48 @@ final class GameSceneV2: SKScene {
         speechBubble = nil
     }
 
+    // MARK: - Beach ball
+
+    private func setupBeach() {
+        guard let levelNode, let sprite = levelNode.childNode(withName: ".//Beach Ball") as? SKSpriteNode else { return }
+        ball = BallNode(replacing: sprite, in: worldNode)
+        var sand: [SKSpriteNode] = []
+        var waters: [SKSpriteNode] = []
+        levelNode.enumerateChildNodes(withName: ".//*") { node, _ in
+            if node is WaterNode, let sprite = node as? SKSpriteNode { waters.append(sprite) }
+            if node.name == "Sand", let sprite = node as? SKSpriteNode { sand.append(sprite) }
+        }
+        beachSand = OpaqueArea(sprites: sand)
+        water = OpaqueArea(sprites: waters)
+    }
+
+    private func updateBall() {
+        guard let ball else { return }
+        let ground = ground(at: ball.groundPoint)
+        ball.update(on: ground.surface, awayFromWater: ground.awayFromWater, dt: CGFloat(fixedStep))
+    }
+
+    // What the ground is at `point` (in the world's coordinates): water, the shore next to it, the beach's sand,
+    // or else grass. Near water, also the way out of it: away from the points around that are in water.
+    private func ground(at point: CGPoint) -> (surface: BallNode.Surface, awayFromWater: CGVector) {
+        func isWater(_ p: CGPoint) -> Bool { water?.contains(p, in: worldNode) == true }
+        var away = CGVector.zero
+        var waterNear = false
+        for k in 0..<8 {
+            let angle = CGFloat(k) * .pi / 4
+            let step = CGVector(dx: cos(angle), dy: sin(angle))
+            let r = BallNode.shoreMargin
+            if isWater(CGPoint(x: point.x + step.dx * r, y: point.y + step.dy * r)) {
+                waterNear = true
+                away.dx -= step.dx
+                away.dy -= step.dy
+            }
+        }
+        if isWater(point) { return (.water, away) }
+        if waterNear { return (.shore, away) }
+        return (beachSand?.contains(point, in: worldNode) == true ? .sand : .grass, .zero)
+    }
+
     // MARK: - Breeding
 
     private func handleBreeding(female: FemaleNode) {
@@ -568,8 +622,19 @@ final class GameSceneV2: SKScene {
 
 extension GameSceneV2: SKPhysicsContactDelegate {
     func didBegin(_ contact: SKPhysicsContact) {
-        guard ContactHandler.classify(contact) == .playerFemale else { return }
-        guard let femaleNode = ContactHandler.node(in: contact, withCategory: PhysicsCategory.female) as? FemaleNode else { return }
-        handleBreeding(female: femaleNode)
+        switch ContactHandler.classify(contact) {
+        case .playerFemale:
+            guard let femaleNode = ContactHandler.node(in: contact, withCategory: PhysicsCategory.female) as? FemaleNode else { return }
+            handleBreeding(female: femaleNode)
+        case .deerBall:
+            guard let ball else { return }
+            let deer = contact.bodyA.categoryBitMask == PhysicsCategory.ball ? contact.bodyB : contact.bodyA
+            ball.kick(at: contact.contactPoint, by: deer.velocity)
+            if deer.categoryBitMask == PhysicsCategory.player {
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        case .other:
+            break
+        }
     }
 }

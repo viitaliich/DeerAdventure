@@ -15,7 +15,7 @@ class WaterNode: SKSpriteNode {
         guard let texture else { return }
         physicsBody = SKPhysicsBody(texture: texture, alphaThreshold: Self.alphaThreshold, size: size)
         physicsBody?.isDynamic          = false
-        physicsBody?.categoryBitMask    = PhysicsCategory.terrain
+        physicsBody?.categoryBitMask    = PhysicsCategory.water
         physicsBody?.collisionBitMask   = PhysicsCategory.player | PhysicsCategory.female | PhysicsCategory.mob
         physicsBody?.contactTestBitMask = PhysicsCategory.none
     }
