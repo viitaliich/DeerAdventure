@@ -20,7 +20,7 @@ final class MobNode: NpcNode {
 
         physicsBody = SKPhysicsBody(rectangleOf: CGSize(width: 14, height: 14))
         physicsBody?.categoryBitMask    = PhysicsCategory.mob
-        physicsBody?.collisionBitMask   = PhysicsCategory.terrain | PhysicsCategory.world
+        physicsBody?.collisionBitMask   = PhysicsCategory.terrain | PhysicsCategory.water | PhysicsCategory.world
         physicsBody?.contactTestBitMask = PhysicsCategory.none
         physicsBody?.allowsRotation     = false
         physicsBody?.linearDamping      = 10

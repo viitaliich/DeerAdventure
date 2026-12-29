@@ -53,7 +53,7 @@ final class PlayerNode: SKSpriteNode {
 
         physicsBody = SKPhysicsBody(rectangleOf: Self.physicsSize)
         physicsBody?.categoryBitMask    = PhysicsCategory.player
-        physicsBody?.collisionBitMask   = PhysicsCategory.terrain | PhysicsCategory.world
+        physicsBody?.collisionBitMask   = PhysicsCategory.terrain | PhysicsCategory.water | PhysicsCategory.world
         physicsBody?.contactTestBitMask = PhysicsCategory.female
         physicsBody?.allowsRotation     = false
         physicsBody?.linearDamping      = 10

@@ -22,7 +22,7 @@ final class FemaleNode: NpcNode {
 
         physicsBody = SKPhysicsBody(rectangleOf: CGSize(width: 16, height: 16))
         physicsBody?.categoryBitMask    = PhysicsCategory.female
-        physicsBody?.collisionBitMask   = PhysicsCategory.terrain | PhysicsCategory.world
+        physicsBody?.collisionBitMask   = PhysicsCategory.terrain | PhysicsCategory.water | PhysicsCategory.world
         physicsBody?.contactTestBitMask = PhysicsCategory.player
         physicsBody?.allowsRotation     = false
         physicsBody?.linearDamping      = 10
